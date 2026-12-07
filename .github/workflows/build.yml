@@ -132,3 +132,19 @@ jobs:
               --target "$GITHUB_SHA" --prerelease \
               --title "latest (${GITHUB_SHA::7})" --notes-file notes.md
           fi
+
+  tap:
+    name: update Homebrew tap
+    if: github.ref_type == 'tag'
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Write the formula
+        env:
+          GH_TOKEN: ${{ github.token }}          # reads this repo's release
+          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}    # writes ayadagain/homebrew-tap
+        run: |
+          [ -n "$TAP_TOKEN" ] || { echo "::warning::TAP_TOKEN secret is not set; run ./tap.sh $GITHUB_REF_NAME yourself"; exit 0; }
+          gh auth setup-git
+          ./tap.sh "$GITHUB_REF_NAME"

@@ -46,8 +46,12 @@ Requires `kubectl` on your `PATH`. Secret copy uses `pbcopy` (macOS).
 ## Releasing
 
 1. Add a `## vX.Y.Z - <date>` section to `CHANGELOG.md`, commit, push to `main`.
-2. Run `./release.sh vX.Y.Z`. It tags, waits for CI to build the release, then updates the
-   formula in `ayadagain/homebrew-tap` (checksums and asset URLs included).
+2. Run `./release.sh vX.Y.Z`. It tags and pushes; CI builds the release and its `tap` job
+   rewrites the formula in `ayadagain/homebrew-tap` (checksums and asset URLs included).
+
+The `tap` job needs a repo secret `TAP_TOKEN`: a fine-grained PAT limited to
+`ayadagain/homebrew-tap` with Contents: read & write. Without it the job only warns, and you
+can run `./tap.sh vX.Y.Z` yourself.
 
 ## Notes
 

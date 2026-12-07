@@ -22,14 +22,32 @@ kt [-n namespace] [--context name] [--version]
 
 ## Install
 
-Grab a binary from the [latest release](../../releases/tag/latest) (built on every push to
-`main`), or build it:
+**Homebrew** (private tap; you need access to the `kt` and `homebrew-tap` repos and a `gh auth login`):
 
 ```
-go build -o kt .
+brew tap ayadagain/tap
+brew install ayadagain/tap/kt
+brew upgrade kt        # later
 ```
+
+Homebrew picks up your GitHub token from `gh` automatically (or set `HOMEBREW_GITHUB_API_TOKEN`).
+
+**Binary**: every push to `main` refreshes the [`latest`](../../releases/tag/latest) prerelease,
+and tagged versions are under [releases](../../releases):
+
+```
+gh release download latest --repo ayadagain/kt -p 'kt_darwin_arm64.tar.gz'
+```
+
+**From source**: `go build -o kt .`
 
 Requires `kubectl` on your `PATH`. Secret copy uses `pbcopy` (macOS).
+
+## Releasing
+
+1. Add a `## vX.Y.Z - <date>` section to `CHANGELOG.md`, commit, push to `main`.
+2. Run `./release.sh vX.Y.Z`. It tags, waits for CI to build the release, then updates the
+   formula in `ayadagain/homebrew-tap` (checksums and asset URLs included).
 
 ## Notes
 

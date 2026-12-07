@@ -1,8 +1,11 @@
 name: build
 
+# - push to main  -> build, keep a rolling "latest" prerelease
+# - push a v* tag -> build, publish a versioned release (what the Homebrew tap installs)
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -45,9 +48,9 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then V="${GITHUB_REF_NAME#v}"; else V="${GITHUB_SHA::7}"; fi
           mkdir -p dist
-          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::7}" \
-            -o dist/kt .
+          go build -trimpath -ldflags "-s -w -X main.version=$V" -o dist/kt .
           tar -C dist -czf "kt_${GOOS}_${GOARCH}.tar.gz" kt
       - uses: actions/upload-artifact@v7
         with:
@@ -56,7 +59,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: publish rolling release
+    name: publish release
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -64,44 +67,68 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # needed to list the commits since the previous build
+          fetch-depth: 0   # commit history for the release notes
       - uses: actions/download-artifact@v8
         with:
           path: assets
           merge-multiple: true
-      - name: Write release notes
+      - name: Checksums
+        run: cd assets && sha256sum *.tar.gz > checksums.txt && cat checksums.txt
+
+      - name: Release notes
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          # the previous build's commit, read before we replace the release
-          prev=$(gh release view latest --repo "$REPO" --json targetCommitish -q .targetCommitish 2>/dev/null || true)
-          {
-            echo "## What's new in this build"
-            echo
-            if [ -n "$prev" ] && [ "$prev" != "$GITHUB_SHA" ] && git cat-file -e "$prev^{commit}" 2>/dev/null; then
-              git log --no-merges --pretty='- %s (%h)' "$prev..$GITHUB_SHA"
-            else
-              git log --no-merges --pretty='- %s (%h)' -n 20 "$GITHUB_SHA"
-            fi
-            echo
-            echo "## Install"
-            echo
-            echo '```'
-            echo "gh release download latest --repo $REPO -p 'kt_<os>_<arch>.tar.gz'"
-            echo '```'
-            echo
-            echo "Built from \`${GITHUB_SHA::7}\`. \`kt --version\` prints the same hash."
-            echo
-            tail -n +2 CHANGELOG.md | sed 's/^## /### /'
-          } > notes.md
-      - name: Replace the "latest" release with this build
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            # tagged release: the matching CHANGELOG section, plus commits since the previous tag
+            prev=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+            {
+              awk -v v="## $GITHUB_REF_NAME" 'index($0, v) == 1 {f=1; next} /^## /{f=0} f' CHANGELOG.md
+              echo
+              echo "## Commits"
+              echo
+              if [ -n "$prev" ]; then git log --no-merges --pretty='- %s (%h)' "$prev..$GITHUB_REF_NAME"
+              else git log --no-merges --pretty='- %s (%h)' "$GITHUB_REF_NAME"; fi
+              echo
+              echo "## Install"
+              echo
+              echo '```'
+              echo "brew tap ayadagain/tap && brew install ayadagain/tap/kt"
+              echo '```'
+            } > notes.md
+          else
+            # rolling build: commits since the previous build, plus the whole changelog
+            prev=$(gh release view latest --repo "$REPO" --json targetCommitish -q .targetCommitish 2>/dev/null || true)
+            {
+              echo "## What's new in this build"
+              echo
+              if [ -n "$prev" ] && [ "$prev" != "$GITHUB_SHA" ] && git cat-file -e "$prev^{commit}" 2>/dev/null; then
+                git log --no-merges --pretty='- %s (%h)' "$prev..$GITHUB_SHA"
+              else
+                git log --no-merges --pretty='- %s (%h)' -n 20 "$GITHUB_SHA"
+              fi
+              echo
+              echo "Built from \`${GITHUB_SHA::7}\` (\`kt --version\` prints the same hash)."
+              echo
+              echo "## Changelog"
+              echo
+              tail -n +2 CHANGELOG.md | sed 's/^### /#### /; s/^## /### /'
+            } > notes.md
+          fi
+
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          gh release delete latest --repo "$REPO" --cleanup-tag --yes || true
-          gh release create latest assets/*.tar.gz --repo "$REPO" \
-            --target "$GITHUB_SHA" --prerelease \
-            --title "latest (${GITHUB_SHA::7})" \
-            --notes-file notes.md
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release delete "$GITHUB_REF_NAME" --repo "$REPO" --yes || true   # re-runs replace the release
+            gh release create "$GITHUB_REF_NAME" assets/* --repo "$REPO" --verify-tag \
+              --title "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release delete latest --repo "$REPO" --cleanup-tag --yes || true
+            gh release create latest assets/* --repo "$REPO" \
+              --target "$GITHUB_SHA" --prerelease \
+              --title "latest (${GITHUB_SHA::7})" --notes-file notes.md
+          fi

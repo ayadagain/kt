@@ -1,6 +1,10 @@
 # Changelog
 
-## Features
+## Unreleased
+
+## v0.1.0 - 2026-12-07
+
+### Features
 
 - **Browse** deployments, statefulsets, pods, services and secrets with live status. Rollouts show as "(updating)" and pods show states like `ImagePullBackOff` and restart counts.
 - **Search** (`/`) across names and status text. Several words must all match, so `api crash` narrows quickly.
@@ -16,13 +20,13 @@
 - **Namespace and context** pickers (`n`, `c`). Switching never changes your global kubeconfig.
 - `kt --version`, and prebuilt binaries for macOS and Linux (arm64 and amd64) built by CI.
 
-## Fixed
+### Fixed
 
 - Crash when pressing a navigation key then `x` on the port-forwards screen with no active forwards.
 - Search results never applying in lists and pickers.
 - Pickers showing "Nothing matched" until you typed something.
 
-## Known limitations
+### Known limitations
 
 - Link detection is static: it reads env vars only (not ConfigMaps). Links resolved from a gateway-style variable name (e.g. `PAYMENTS_API_HOST=gateway`) are guesses and are marked "inferred".
 - Secret copy uses `pbcopy` (macOS).

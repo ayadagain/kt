@@ -104,9 +104,10 @@ RUBY
 } > "$tmp/tap/Formula/kt.rb"
 
 cd "$tmp/tap"
+git checkout -q -B main   # also handles a brand-new, empty tap
 git add Formula/kt.rb
 if git diff --cached --quiet; then echo "formula already up to date"; else
   git commit -q -m "kt $VERSION"
-  "${GIT[@]}" push -q origin HEAD
+  "${GIT[@]}" push -q origin main
 fi
 echo "==> done: brew upgrade ayadagain/tap/kt"

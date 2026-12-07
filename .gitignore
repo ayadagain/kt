@@ -1,0 +1,4 @@
+# compiled binary (CI builds release binaries)
+/kt
+/dist/
+.DS_Store

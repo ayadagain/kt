@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.1.1 - 2026-12-07
+
+### Changed
+
+- Release automation: the Homebrew tap is now updated by CI on version tags. No behaviour change in `kt`.
+
 ## v0.1.0 - 2026-12-07
 
 ### Features

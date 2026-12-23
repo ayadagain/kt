@@ -18,6 +18,10 @@ kt [-n namespace] [--context name] [--version]
   and streams them merged by timestamp (`m` for split grid, `tab`/`1`-`9` for one service)
 - Secrets: values hidden until revealed, `c` copies, `N` creates a new secret if you're allowed to
 - `f` port-forward the service behind a pod/workload, `p` manage forwards
+- `e` **`.env` export**: exports env vars from a deployment, statefulset, pod, or service (`env`
+  and `envFrom`, resolving ConfigMaps, Secrets, `fieldRef`/`resourceFieldRef`, and `$(VAR)`
+  expansion) to a `.env` file (`0600`). Prompts for the container when there are multiple, defaults
+  to `./<name>.env`, and confirms before overwriting
 - `n` switch namespace, `c` switch context
 
 ## Install
@@ -57,4 +61,8 @@ can run `./tap.sh vX.Y.Z` yourself.
 
 - Link detection is static: it reads workload env vars. Links resolved from a gateway-style
   variable name (e.g. `PAYMENTS_API_HOST=gateway`) are guesses and are marked "inferred".
+- `.env` export reads Kubernetes specs (not `kubectl exec`), so it works on distroless images and
+  scaled-to-zero workloads, and omits image-baked `ENV` defaults. Unresolved references (e.g.
+  forbidden Secrets or pod-only `fieldRef`s on a workload) and binary secret values are noted as
+  comments in the file instead of failing the export.
 - Tests that talk to a cluster only run with `KT_LIVE=1`.

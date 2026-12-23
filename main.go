@@ -214,6 +214,7 @@ type model struct {
 	fwds    []*forward
 	fwdSvcs []item
 	fwdCur  int
+	envTgt  *envTarget
 
 	status    string
 	statusErr bool
@@ -477,6 +478,39 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, func() tea.Msg { return pickMsg{what: "service to forward", items: names} }
 
+	case envTargetMsg:
+		if msg.s != m.s || m.mode != modeBrowse {
+			return m, nil
+		}
+		m.setStatus("", false)
+		m.envTgt = msg.target
+		names := make([]string, 0, len(msg.target.podSpec.Containers)+1)
+		for _, c := range msg.target.podSpec.Containers {
+			names = append(names, c.Name)
+		}
+		names = append(names, allContainersOption)
+		return m, func() tea.Msg { return pickMsg{what: "container for .env", items: names} }
+
+	case envReadyMsg:
+		if msg.s != m.s || m.mode != modeBrowse {
+			return m, nil
+		}
+		m.envTgt = nil
+		m.setStatus("", false)
+		if msg.err != nil {
+			m.setStatus(msg.err.Error(), true)
+			return m, nil
+		}
+		if len(msg.result.entries) == 0 {
+			if len(msg.result.warnings) > 0 {
+				m.setStatus("could not resolve env vars: "+msg.result.warnings[0], true)
+			} else {
+				m.setStatus(msg.result.source+" has no env vars in spec", false)
+			}
+			return m, nil
+		}
+		return m, m.promptEnvFile(msg.result)
+
 	case tea.KeyMsg:
 		if msg.String() == "ctrl+c" {
 			m.shutdown()
@@ -665,6 +699,11 @@ func (m *model) browseKey(k tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		return m.openForward(cur, it)
+	case "e":
+		if cur.res == "secret" {
+			return nil
+		}
+		return m.startEnvExport(cur, it)
 	case "x":
 		if cur.res != "pod" && !cur.workload() {
 			return nil
@@ -704,10 +743,12 @@ func (m *model) pickKey(k tea.KeyMsg) tea.Cmd {
 		case "esc":
 			if m.pick.FilterState() == list.Unfiltered {
 				m.mode = modeBrowse
+				m.envTgt = nil
 				return nil
 			}
 		case "q":
 			m.mode = modeBrowse
+			m.envTgt = nil
 			return nil
 		case "enter":
 			v, ok := m.pick.SelectedItem().(strItem)
@@ -725,6 +766,26 @@ func (m *model) pickKey(k tea.KeyMsg) tea.Cmd {
 
 func (m *model) applyPick(v string) tea.Cmd {
 	switch m.pickWhat {
+	case "container for .env":
+		tgt := m.envTgt
+		m.envTgt = nil
+		if tgt == nil {
+			return nil
+		}
+		idx := -1
+		if v != allContainersOption {
+			for i, c := range tgt.podSpec.Containers {
+				if c.Name == v {
+					idx = i
+					break
+				}
+			}
+		}
+		s := m.s
+		m.setStatus("resolving env vars…", false)
+		return func() tea.Msg {
+			return envReadyMsg{s: s, result: s.resolveEnv(tgt, idx)}
+		}
 	case "service to forward":
 		for _, sv := range m.fwdSvcs {
 			if sv.name == v {
@@ -1108,11 +1169,11 @@ func (m *model) viewBrowse() string {
 	var keys string
 	switch cur := kinds[m.kind]; {
 	case cur.workload():
-		keys = "enter describe · l logs · L linked logs · r restart · s scale · f forward · x shell"
+		keys = "enter describe · l logs · L linked logs · r restart · s scale · f forward · e .env · x shell"
 	case cur.res == "pod":
-		keys = "enter describe · l logs · L linked logs · D delete · f forward · x shell"
+		keys = "enter describe · l logs · L linked logs · D delete · f forward · e .env · x shell"
 	case cur.res == "svc":
-		keys = "enter describe · l logs · L linked logs · f forward"
+		keys = "enter describe · l logs · L linked logs · f forward · e .env"
 	default:
 		keys = "enter reveal values · d describe · N new secret"
 	}
@@ -1374,4 +1435,62 @@ func expandHome(p string) string {
 		}
 	}
 	return p
+}
+
+// ---- .env export ----
+
+func (m *model) startEnvExport(k kind, it item) tea.Cmd {
+	s := m.s
+	m.setStatus("fetching env vars…", false)
+	return func() tea.Msg {
+		tgt, err := s.fetchEnvTarget(k, it)
+		if err != nil {
+			return envReadyMsg{s: s, err: err}
+		}
+		if len(tgt.podSpec.Containers) > 1 {
+			return envTargetMsg{s: s, target: tgt}
+		}
+		return envReadyMsg{s: s, result: s.resolveEnv(tgt, 0)}
+	}
+}
+
+func (m *model) promptEnvFile(res *envResult) tea.Cmd {
+	label := fmt.Sprintf("Export %d env vars to", len(res.entries))
+	if len(res.warnings) > 0 {
+		label = fmt.Sprintf("Export %d env vars (%d unresolved) to", len(res.entries), len(res.warnings))
+	}
+	def := "./" + res.itemName + ".env"
+	return m.prompt(label, def, func(v string) tea.Cmd {
+		if v == "" {
+			m.setStatus("cancelled", false)
+			return nil
+		}
+		path := expandHome(v)
+		if info, err := os.Stat(path); err == nil {
+			if info.IsDir() {
+				m.setStatus(path+" is a directory", true)
+				return nil
+			}
+			return m.confirm(fmt.Sprintf("Overwrite %s?", path), func() tea.Cmd {
+				return writeEnvCmd(path, res)
+			})
+		} else if !os.IsNotExist(err) {
+			m.setStatus(err.Error(), true)
+			return nil
+		}
+		return writeEnvCmd(path, res)
+	})
+}
+
+func writeEnvCmd(path string, res *envResult) tea.Cmd {
+	return func() tea.Msg {
+		if err := writeDotEnv(path, res); err != nil {
+			return doneMsg{err: err}
+		}
+		msg := fmt.Sprintf("wrote %d env vars to %s", len(res.entries), path)
+		if len(res.warnings) > 0 {
+			msg += fmt.Sprintf(" (%d unresolved — see comments)", len(res.warnings))
+		}
+		return doneMsg{text: msg}
+	}
 }
